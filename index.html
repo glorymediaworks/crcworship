@@ -721,7 +721,7 @@
               />
             </div>
           ) : display.type === 'VIDEO' ? (
-            <video key={`${animationKey}-${display.src}`} src={display.src} autoPlay playsInline loop={!!display.loop} controls className={`absolute inset-0 w-full h-full object-contain bg-black ${transitionClass}`} />
+            <video key={`${animationKey}-${display.fileId || display.src}`} src={display.src} autoPlay muted playsInline loop={!!display.loop} controls={false} className={`absolute inset-0 w-full h-full object-contain bg-black ${transitionClass}`} />
           ) : display.type === 'AUDIO' ? (
             <div className="flex-1 bg-black flex flex-col items-center justify-center text-white">
               <div className="text-7xl mb-6">♫</div>
@@ -774,6 +774,12 @@
       // ⚠️ EMPTY INITIAL STATE — no dummy data, no pre-loaded slides
       const [serviceQueue, setServiceQueue] = useState([]);
       const [cloudLibrary, setCloudLibrary] = useState([]);
+      const [cloudVideos, setCloudVideos] = useState([]);
+      const [videoFolderName, setVideoFolderName] = useState('');
+      const [libraryWidth, setLibraryWidth] = useState(() => Number(localStorage.getItem('worship_console_library_width')) || 384);
+      const [queueWidth, setQueueWidth] = useState(() => Number(localStorage.getItem('worship_console_queue_width')) || 288);
+      const [librarySections, setLibrarySections] = useState({ songs: false, videos: false, images: false });
+      const resizeDragRef = useRef(null);
       const [searchQuery, setSearchQuery] = useState('');
       const [activeItemId, setActiveItemId] = useState('');
       // Composite selection state — uniquely identifies ONE slide card:
@@ -782,6 +788,9 @@
       const [activeSectionIdx, setActiveSectionIdx] = useState(0);
       const [activeSlideIdx, setActiveSlideIdx] = useState(0);
       const [pasteOpen, setPasteOpen] = useState(false);
+      const [videoLibraryOpen, setVideoLibraryOpen] = useState(false);
+      const videoFolderInputRef = useRef(null);
+      const localVideoUrlsRef = useRef(new Set());
       const [bibleOpen, setBibleOpen] = useState(false);
       const [bibleData, setBibleData] = useState({ english: null, tamil: null });
       const [bibleStatus, setBibleStatus] = useState('not-loaded');
@@ -801,6 +810,18 @@
       const fileInputRef = useRef(null);
       const folderInputRef = useRef(null);
       const bibleFolderInputRef = useRef(null);
+
+      useEffect(() => () => {
+        localVideoUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+      }, []);
+
+      useEffect(() => {
+        localStorage.setItem('worship_console_library_width', String(libraryWidth));
+      }, [libraryWidth]);
+
+      useEffect(() => {
+        localStorage.setItem('worship_console_queue_width', String(queueWidth));
+      }, [queueWidth]);
 
       // GitHub Pages can load the bundled JSON directly. Local file:// mode
       // uses the folder picker below because browsers block local fetches.
@@ -852,6 +873,49 @@
       useEffect(() => {
         refreshCloud();
       }, [refreshCloud]);
+
+      // Videos are browsed from a local folder and remain on this device.
+      const handleVideoFolder = (e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        const videos = files.filter(file =>
+          file.type.startsWith('video/') || /\.(mp4|webm|ogg|mov|m4v)$/i.test(file.name)
+        );
+        if (!videos.length) {
+          setCloudVideos([]);
+          setVideoFolderName('');
+          alert('No supported video files were found in that folder. Choose a folder containing MP4, WebM, OGG, MOV, or M4V videos.');
+          return;
+        }
+        const folderName = (videos[0].webkitRelativePath || videos[0].name).split('/')[0];
+        setVideoFolderName(folderName);
+        setCloudVideos(videos.map((file, index) => {
+          const src = URL.createObjectURL(file);
+          localVideoUrlsRef.current.add(src);
+          return {
+            id: `local-video-${Date.now()}-${index}`,
+            title: file.name,
+            size: file.size,
+            src,
+            file,
+            loop: true
+          };
+        }));
+        setVideoLibraryOpen(false);
+      };
+
+      const addLocalVideoToQueue = (video) => {
+        const id = 'local-video-' + video.id;
+        const title = String(video.title || 'Local video');
+        setServiceQueue(prev => [...prev, {
+          id, type: 'VIDEO', title: title.replace(/\.[^.]+$/, '').toUpperCase(),
+          src: video.src, blob: video.file, slides: [], loop: true,
+          preview: title, sourceName: title
+        }]);
+        setActiveItemId(id);
+        setActiveSectionIdx(0);
+        setActiveSlideIdx(0);
+      };
 
       // Fetch cloud images from the Images Apps Script endpoint on mount
       useEffect(() => {
@@ -934,7 +998,7 @@
           return;
         }
         if (item.type === 'VIDEO' || item.type === 'AUDIO') {
-          broadcastDisplay({ type: item.type, src: item.src, blob: item.blob || null, title: item.title || '', loop: !!item.loop });
+          broadcastDisplay({ type: item.type, src: item.src, blob: item.blob || null, fileId: item.fileId || '', title: item.title || '', loop: !!item.loop });
           return;
         }
         if (!slide) return;
@@ -1031,6 +1095,13 @@
           (s.groupName || '').toLowerCase().includes(q)
         );
       }, [cloudLibrary, searchQuery]);
+
+      // Filter videos from the selected local folder using the sidebar search.
+      const filteredVideos = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return cloudVideos;
+        return cloudVideos.filter(video => (video.title || '').toLowerCase().includes(q));
+      }, [cloudVideos, searchQuery]);
 
       // Filtered cloud images (search by title / category)
       const filteredImages = useMemo(() => {
@@ -1138,7 +1209,20 @@
       };
 
       const toggleMediaLoop = (id) => {
-        setServiceQueue(prev => prev.map(item => item.id === id ? { ...item, loop: !item.loop } : item));
+        const item = serviceQueue.find(entry => entry.id === id);
+        if (!item) return;
+        const loop = !item.loop;
+        setServiceQueue(prev => prev.map(entry => entry.id === id ? { ...entry, loop } : entry));
+        if (liveDisplay?.src === item.src) {
+          const payload = { ...liveDisplay, loop };
+          setLiveDisplay(payload);
+          const channel = new BroadcastChannel('worship-console-sync');
+          channel.postMessage({ type: 'DISPLAY_CHANGE', payload });
+          channel.close();
+          if (proWindowRef.current && !proWindowRef.current.closed) {
+            proWindowRef.current.postMessage({ type: 'DISPLAY_CHANGE', payload }, '*');
+          }
+        }
       };
 
       // Push an image into today's active Service Items queue
@@ -1310,6 +1394,50 @@
         ? `SLIDE ${currentFlatIdx + 1} / ${activeItem.slides.length}`
         : 'SLIDE 0 / 0';
 
+      const adjustPanelWidth = (panel, delta) => {
+        const contentMin = 240;
+        const livePanelWidth = 320;
+        const dividerSpace = 14;
+        if (panel === 'library') {
+          const maxWidth = Math.max(220, window.innerWidth - queueWidth - contentMin - livePanelWidth - dividerSpace);
+          setLibraryWidth(Math.max(220, Math.min(maxWidth, resizeDragRef.current.startWidth + delta)));
+        } else {
+          const maxWidth = Math.max(190, window.innerWidth - libraryWidth - contentMin - livePanelWidth - dividerSpace);
+          setQueueWidth(Math.max(190, Math.min(maxWidth, resizeDragRef.current.startWidth + delta)));
+        }
+      };
+
+      const renderResizeHandle = (panel, label) => (
+        <div
+          role="separator"
+          aria-label={`Resize ${label}`}
+          aria-orientation="vertical"
+          tabIndex={0}
+          title={`Drag to resize ${label}; double-click to reset`}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            resizeDragRef.current = { panel, startX: event.clientX, startWidth: panel === 'library' ? libraryWidth : queueWidth };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            if (resizeDragRef.current?.panel === panel) adjustPanelWidth(panel, event.clientX - resizeDragRef.current.startX);
+          }}
+          onPointerUp={() => { resizeDragRef.current = null; }}
+          onPointerCancel={() => { resizeDragRef.current = null; }}
+          onDoubleClick={() => panel === 'library' ? setLibraryWidth(384) : setQueueWidth(288)}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const amount = event.key === 'ArrowRight' ? 20 : -20;
+            resizeDragRef.current = { startWidth: panel === 'library' ? libraryWidth : queueWidth };
+            adjustPanelWidth(panel, amount);
+          }}
+          className="group relative z-10 w-[7px] shrink-0 cursor-col-resize touch-none bg-slate-900 hover:bg-indigo-500/50 focus:outline-none focus:bg-indigo-500/60"
+        >
+          <span className="absolute inset-y-0 left-[3px] w-px bg-slate-700 group-hover:bg-indigo-300" />
+        </div>
+      );
+
       return (
         <div className="flex flex-col h-screen overflow-hidden bg-black">
           {/* ==================== TOP HEADER BAR ==================== */}
@@ -1354,6 +1482,13 @@
               </button>
 
               <button
+                onClick={() => setVideoLibraryOpen(true)}
+                className="px-4 py-1.5 text-[11px] rounded-md font-black uppercase tracking-wider transition border bg-slate-800 border-slate-700 hover:border-slate-600 text-slate-200 hover:bg-slate-700"
+              >
+                🎬 + ADD VIDEO
+              </button>
+
+              <button
                 onClick={openProfessionalWindow}
                 className="px-4 py-1.5 text-[11px] rounded-md font-black uppercase tracking-wider transition text-white flex items-center space-x-2"
                 style={{ background: ACCENT, boxShadow: `0 4px 20px ${ACCENT}40` }}
@@ -1368,7 +1503,7 @@
           <div className="flex-1 flex overflow-hidden min-h-0">
 
             {/* ---------- COL 1 : LOCAL DATES + EXPANDED CLOUD LIBRARY ---------- */}
-            <aside className="w-96 bg-slate-900 border-r border-slate-800 flex flex-col select-none shrink-0">
+            <aside style={{ width: libraryWidth, flexBasis: libraryWidth }} className="min-w-[220px] bg-slate-900 border-r border-slate-800 flex flex-col select-none shrink-0">
               <div className="p-3 border-b border-slate-800">
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -1408,7 +1543,7 @@
                 <div className="flex items-center justify-between mt-2 px-1">
                   <span className="text-[9px] font-black tracking-[0.2em] text-slate-500 uppercase">Cloud Library</span>
                   <div className="flex items-center space-x-2">
-                    <span className="text-[9px] text-slate-600 font-mono">{filteredCloud.length} songs</span>
+                    <span className="text-[9px] text-slate-600 font-mono">{filteredCloud.length} songs · {filteredVideos.length} videos</span>
                     <button
                       onClick={refreshCloud}
                       className="text-[10px] text-slate-500 hover:text-indigo-400 font-bold transition"
@@ -1420,18 +1555,24 @@
 
               {/* Cloud library results */}
               <div className="flex-1 overflow-y-auto px-2 space-y-1 min-h-0">
-                {cloudStatus === 'loading' && (
-                  <div className="text-center py-6 text-slate-600 text-[10px] font-bold uppercase tracking-wider">Loading cloud...</div>
-                )}
-                {cloudStatus === 'error' && (
-                  <div className="text-center py-6 text-rose-500/70 text-[10px] font-bold uppercase tracking-wider">Cloud unavailable</div>
-                )}
-                {cloudStatus === 'ready' && filteredCloud.length === 0 && (
-                  <div className="text-center py-6 text-slate-600 text-[10px] font-bold uppercase tracking-wider">
-                    {searchQuery.trim() ? 'No songs found' : 'Cloud library empty'}
-                  </div>
-                )}
-                {filteredCloud.map(song => (
+                <button
+                  onClick={() => setLibrarySections(prev => ({ ...prev, songs: !prev.songs }))}
+                  aria-expanded={librarySections.songs || !!searchQuery.trim()}
+                  className="w-full flex items-center justify-between px-2.5 py-2 bg-slate-900 border border-slate-800 rounded-lg text-left"
+                ><span className="text-[10px] font-black tracking-wider text-slate-300">{librarySections.songs || searchQuery.trim() ? '▾' : '▸'} SONGS <span className="text-slate-500">({filteredCloud.length})</span></span></button>
+                {(librarySections.songs || !!searchQuery.trim()) && <div className="space-y-1">
+                  {cloudStatus === 'loading' && (
+                    <div className="text-center py-4 text-slate-600 text-[10px] font-bold uppercase tracking-wider">Loading songs...</div>
+                  )}
+                  {cloudStatus === 'error' && (
+                    <div className="text-center py-4 text-rose-500/70 text-[10px] font-bold uppercase tracking-wider">Songs unavailable</div>
+                  )}
+                  {cloudStatus === 'ready' && filteredCloud.length === 0 && (
+                    <div className="text-center py-4 text-slate-600 text-[10px] font-bold uppercase tracking-wider">
+                      {searchQuery.trim() ? 'No songs found' : 'Song library empty'}
+                    </div>
+                  )}
+                  {filteredCloud.map(song => (
                   <div key={song.id} className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition group">
                     <div className="min-w-0">
                       <div className="flex items-center space-x-1.5">
@@ -1454,16 +1595,48 @@
                       >✕</button>
                     </div>
                   </div>
-                ))}
+                  ))}
+                </div>}
+
+                <button
+                  onClick={() => setLibrarySections(prev => ({ ...prev, videos: !prev.videos }))}
+                  aria-expanded={librarySections.videos || !!searchQuery.trim()}
+                  className="w-full flex items-center justify-between px-2.5 py-2 bg-slate-900 border border-slate-800 rounded-lg text-left"
+                ><span className="text-[10px] font-black tracking-wider text-slate-300">{librarySections.videos || searchQuery.trim() ? '▾' : '▸'} VIDEOS <span className="text-slate-500">({filteredVideos.length})</span></span></button>
+                {(librarySections.videos || !!searchQuery.trim()) && <div className="space-y-1">
+                  {filteredVideos.length === 0 ? (
+                    <div className="text-center py-4 text-slate-600 text-[10px] font-bold">{videoFolderName ? 'No matching videos in this folder' : 'Choose a video folder with + ADD VIDEO'}</div>
+                  ) : filteredVideos.map(video => (
+                  <div key={'video-' + (video.fileId || video.id)} className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition group">
+                    <div className="min-w-0">
+                      <div className="flex items-center space-x-1.5">
+                        <span className="text-[8px] font-black px-1.5 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 shrink-0">🎬 VIDEO</span>
+                        <span className="text-[10px] font-black text-slate-200 truncate">{video.title || 'Saved video'}</span>
+                      </div>
+                      <div className="text-[9px] text-slate-500 truncate ml-6">{video.size ? (video.size / (1024 * 1024)).toFixed(1) + ' MB' : 'This device'}</div>
+                    </div>
+                    <button
+                      onClick={() => addLocalVideoToQueue(video)}
+                      className="ml-2 px-2 py-1 bg-fuchsia-700 hover:bg-fuchsia-600 rounded text-[9px] font-black text-white transition shrink-0"
+                    >+ ADD</button>
+                  </div>
+                  ))}
+                </div>}
 
                 {/* Image search results with badge */}
-                {imageStatus === 'error' && (
-                  <div className="text-center py-4 text-rose-500/70 text-[10px] font-bold uppercase tracking-wider">Images unavailable</div>
-                )}
-                {imageStatus === 'ready' && filteredImages.length === 0 && searchQuery.trim() && (
-                  <div className="text-center py-4 text-slate-600 text-[10px] font-bold uppercase tracking-wider">No images found</div>
-                )}
-                {filteredImages.map(img => (
+                <button
+                  onClick={() => setLibrarySections(prev => ({ ...prev, images: !prev.images }))}
+                  aria-expanded={librarySections.images || !!searchQuery.trim()}
+                  className="w-full flex items-center justify-between px-2.5 py-2 bg-slate-900 border border-slate-800 rounded-lg text-left"
+                ><span className="text-[10px] font-black tracking-wider text-slate-300">{librarySections.images || searchQuery.trim() ? '▾' : '▸'} IMAGES <span className="text-slate-500">({filteredImages.length})</span></span></button>
+                {(librarySections.images || !!searchQuery.trim()) && <div className="space-y-1">
+                  {imageStatus === 'error' && (
+                    <div className="text-center py-4 text-rose-500/70 text-[10px] font-bold uppercase tracking-wider">Images unavailable</div>
+                  )}
+                  {imageStatus === 'ready' && filteredImages.length === 0 && (
+                    <div className="text-center py-4 text-slate-600 text-[10px] font-bold uppercase tracking-wider">{searchQuery.trim() ? 'No images found' : 'Image library empty'}</div>
+                  )}
+                  {filteredImages.map(img => (
                   <div key={img.id} className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition group">
                     <div className="min-w-0 flex items-center space-x-2">
                       <img src={img.imageData} alt={img.title} className="w-8 h-8 rounded object-cover border border-slate-700 shrink-0" />
@@ -1482,7 +1655,8 @@
                       + ADD
                     </button>
                   </div>
-                ))}
+                  ))}
+                </div>}
               </div>
 
               {/* Action Buttons pinned bottom */}
@@ -1503,7 +1677,8 @@
             </aside>
 
             {/* ---------- COL 2 : SERVICE ITEM LIST ---------- */}
-            <div className="w-72 bg-slate-950 border-r border-slate-800 flex flex-col select-none shrink-0">
+            {renderResizeHandle('library', 'Cloud Library')}
+            <div style={{ width: queueWidth, flexBasis: queueWidth }} className="min-w-[190px] bg-slate-950 border-r border-slate-800 flex flex-col select-none shrink-0">
               <div className="px-4 pt-3 pb-2 flex justify-between items-center">
                 <span className="text-[9px] font-black tracking-[0.2em] text-slate-500 uppercase">Service Items</span>
                 <span className="text-[9px] text-indigo-400 font-bold">{serviceQueue.length}</span>
@@ -1557,6 +1732,7 @@
                 })}
               </div>
             </div>
+            {renderResizeHandle('queue', 'Service Items')}
 
             {/* ---------- COL 3 : SECTION-GROUPED SLIDE GRID ---------- */}
             <main className="flex-1 bg-slate-950 min-w-0 flex flex-col">
@@ -1595,7 +1771,7 @@
                           {activeItem.type === 'IMAGE' || activeItem.type === 'PDF' ? (
                             <img src={activeItem.src || activeItem.imageData} className="max-h-[52vh] mx-auto rounded-lg object-contain" />
                           ) : activeItem.type === 'VIDEO' ? (
-                            <video src={activeItem.src} controls loop={!!activeItem.loop} className="max-h-[52vh] mx-auto rounded-lg" />
+                            <video src={activeItem.src} autoPlay muted playsInline loop={!!activeItem.loop} controls={false} className="max-h-[52vh] mx-auto rounded-lg" />
                           ) : (
                             <audio src={activeItem.src} controls loop={!!activeItem.loop} className="w-full max-w-xl mx-auto" />
                           )}
@@ -1710,7 +1886,7 @@
                       {liveDisplay?.type === 'IMAGE' || liveDisplay?.type === 'PDF' ? (
                         <img src={liveDisplay.src || liveDisplay.imageData} className="absolute inset-0 w-full h-full object-contain" />
                       ) : liveDisplay?.type === 'VIDEO' ? (
-                        <video src={liveDisplay.src} autoPlay muted loop={!!liveDisplay.loop} className="absolute inset-0 w-full h-full object-contain" />
+                        <video src={liveDisplay.src} autoPlay muted playsInline loop={!!liveDisplay.loop} controls={false} className="absolute inset-0 w-full h-full object-contain" />
                       ) : liveDisplay?.type === 'AUDIO' ? (
                         <div className="relative z-10 text-white"><div className="text-3xl">♫</div><div className="text-[10px] font-bold mt-2">{liveDisplay.title}</div></div>
                       ) : liveDisplay?.type === 'BIBLE' ? (
@@ -1825,6 +2001,38 @@
             multiple
             accept=".json,application/json"
             onChange={handleBibleFolder}
+            className="hidden"
+          />
+          {(
+            <div className={videoLibraryOpen ? "fixed inset-0 z-[90] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 md:p-6" : "hidden"}>
+              <div className="w-full max-w-5xl h-[92vh] flex flex-col bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-800 flex justify-between items-center shrink-0">
+                  <div>
+                    <h2 className="text-xs font-black tracking-widest text-white uppercase">Choose Video Folder</h2>
+                    <p className="text-[10px] text-slate-500 mt-0.5">Videos stay on this device. Select a folder to show its videos in the library.</p>
+                  </div>
+                  <button onClick={() => setVideoLibraryOpen(false)} className="text-slate-500 hover:text-white text-lg font-bold transition" aria-label="Close video folder">✕</button>
+                </div>
+                <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-center">
+                  <div className="text-5xl">📁</div>
+                  <p className="text-sm text-slate-300">{videoFolderName ? `Selected folder: ${videoFolderName}` : 'Choose the folder containing your video files.'}</p>
+                  <button
+                    onClick={() => videoFolderInputRef.current?.click()}
+                    className="px-5 py-3 rounded-xl bg-fuchsia-700 hover:bg-fuchsia-600 text-white text-xs font-black tracking-widest uppercase"
+                  >{videoFolderName ? 'Choose Another Folder' : 'Select Video Folder'}</button>
+                  <p className="max-w-xl text-[10px] text-slate-500">Supported formats: MP4, WebM, OGG, MOV, and M4V. After choosing a folder, use + ADD beside a video in the Cloud Library to add it to the service. Select the Loop checkbox on the service item to repeat it during the presentation.</p>
+                </div>
+              </div>
+            </div>
+          )}
+          <input
+            ref={videoFolderInputRef}
+            type="file"
+            webkitdirectory=""
+            directory=""
+            multiple
+            accept="video/*,.mp4,.webm,.ogg,.mov,.m4v"
+            onChange={handleVideoFolder}
             className="hidden"
           />
           {bibleOpen && (
