@@ -1271,14 +1271,18 @@
       };
 
       // Add a blank slide under a section header
-      const addSlideToSection = (tag) => {
+      const addSlideToSection = (tag, insertAfterFlatIdx, sectionIdx, sectionSlideCount) => {
         if (!activeItem) return;
         setServiceQueue(prev => prev.map(i => {
           if (i.id !== activeItem.id) return i;
           const nid = `${i.id}-slide-${Date.now()}`;
           const newSlide = { id: nid, itemId: i.id, tag: tag || 'VERSE 1', content: '', wordCount: 0 };
-          return { ...i, slides: [...i.slides, newSlide] };
+          const insertionIdx = Math.max(0, Math.min(insertAfterFlatIdx + 1, i.slides.length));
+          const slides = [...i.slides.slice(0, insertionIdx), newSlide, ...i.slides.slice(insertionIdx)];
+          return { ...i, slides };
         }));
+        setActiveSectionIdx(sectionIdx);
+        setActiveSlideIdx(sectionSlideCount);
       };
 
       // Save all manual edits + structural changes back to Google Sheets
@@ -1615,7 +1619,7 @@
                               <span className="h-px flex-1 bg-slate-800"></span>
                               <span className="text-[9px] text-slate-600 font-mono">{group.slides.length}</span>
                               <button
-                                onClick={() => addSlideToSection(group.tag)}
+                                onClick={() => addSlideToSection(group.tag, group.slides[group.slides.length - 1].flatIdx, sectionIdx, group.slides.length)}
                                 className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded text-[9px] font-black text-slate-300 border border-slate-700 transition"
                                 title={`Add slide to ${group.tag}`}
                               >
