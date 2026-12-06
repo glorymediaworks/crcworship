@@ -645,6 +645,15 @@
       }
       return { english: `${englishSize}px`, tamil: `${tamilSize}px` };
     };
+    const formatLyricCase = (text, mode = 'auto') => {
+      const value = String(text || '');
+      if (mode === 'upper') return value.toLocaleUpperCase();
+      if (mode === 'lower') return value.toLocaleLowerCase();
+      if (mode === 'title') {
+        return value.toLocaleLowerCase().replace(/(^|[\s—–([{“‘])([\p{L}\p{N}])/gu, (match, prefix, first) => prefix + first.toLocaleUpperCase());
+      }
+      return value;
+    };
     function ProjectorStage() {
       const [display, setDisplay] = useState({ type: 'SLIDE', title: 'CRC CHURCH WORSHIP', content: 'GREETINGS', songTitle: '', groupName: '' });
       const [transition, setTransition] = useState('fade');
@@ -758,7 +767,7 @@
           ) : (
             <div className="flex-1 flex flex-col justify-center items-center px-12 text-center overflow-hidden">
               <p key={animationKey} className={`font-black tracking-wide leading-[1.25] whitespace-pre-wrap break-words text-black normal-case w-full max-w-[86vw] mx-auto max-h-[78vh] overflow-hidden ${transitionClass}`}>
-                {String(display?.content || '').split('\n').map((line, lineIndex) => (
+                {formatLyricCase(display?.content, display?.lyricCaseMode).split('\n').map((line, lineIndex) => (
                   <span key={lineIndex} className="block">
                     {line.split(/([\u0B80-\u0BFF]+)/g).filter(Boolean).map((part, partIndex) => {
                       const isTamil = /[\u0B80-\u0BFF]/.test(part);
@@ -831,6 +840,10 @@
         if (!Number.isFinite(saved) || saved < 60 || saved > 160) return 125;
         return saved === 100 ? 125 : saved;
       });
+      const [lyricCaseMode, setLyricCaseMode] = useState(() => {
+        const saved = localStorage.getItem('worship_console_lyric_case_mode');
+        return ['auto', 'upper', 'title', 'lower'].includes(saved) ? saved : 'auto';
+      });
       const [liveSlideId, setLiveSlideId] = useState('');
       const [cloudStatus, setCloudStatus] = useState('loading');
       const [saveStatus, setSaveStatus] = useState('');
@@ -862,8 +875,12 @@
       }, [lyricScale]);
 
       useEffect(() => {
-        if (liveDisplay?.type !== 'SLIDE' || liveDisplay.lyricScale === lyricScale) return;
-        const payload = { ...liveDisplay, lyricScale };
+        localStorage.setItem('worship_console_lyric_case_mode', lyricCaseMode);
+      }, [lyricCaseMode]);
+
+      useEffect(() => {
+        if (liveDisplay?.type !== 'SLIDE' || (liveDisplay.lyricScale === lyricScale && liveDisplay.lyricCaseMode === lyricCaseMode)) return;
+        const payload = { ...liveDisplay, lyricScale, lyricCaseMode };
         const channel = new BroadcastChannel('worship-console-sync');
         channel.postMessage({ type: 'DISPLAY_CHANGE', payload });
         channel.close();
@@ -871,7 +888,7 @@
           proWindowRef.current.postMessage({ type: 'DISPLAY_CHANGE', payload }, '*');
         }
         setLiveDisplay(payload);
-      }, [lyricScale, liveDisplay]);
+      }, [lyricScale, lyricCaseMode, liveDisplay]);
 
       // GitHub Pages can load the bundled JSON directly. Local file:// mode
       // uses the folder picker below because browsers block local fetches.
@@ -1176,11 +1193,12 @@
           title: `${item.title} (${slide.tag})`.toUpperCase(),
           content: slide.content || '',
           lyricScale,
+          lyricCaseMode,
           tag: slide.tag || '',
           songTitle: item.title || '',
           groupName: item.groupName || ''
         }, slide.id);
-      }, [activeItem, currentSlide, broadcastDisplay, lyricScale]);
+      }, [activeItem, currentSlide, broadcastDisplay, lyricScale, lyricCaseMode]);
 
       // Broadcast the selected transition to the display window + persist.
       useEffect(() => {
@@ -2151,8 +2169,8 @@
                               {liveDisplay.title}
                             </span>
                           )}
-                          <p className="text-[11px] font-black leading-tight whitespace-pre-wrap text-white uppercase relative z-10 max-h-full overflow-hidden">
-                            {liveDisplay.content}
+                          <p className="text-[11px] font-black leading-tight whitespace-pre-wrap text-white relative z-10 max-h-full overflow-hidden">
+                            {formatLyricCase(liveDisplay.content, liveDisplay.lyricCaseMode)}
                           </p>
                         </>
                       ) : (
@@ -2166,23 +2184,46 @@
                       className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-30 text-white text-xs font-black tracking-[0.18em]"
                     >● GO LIVE</button>
                     {activeItem?.type === 'SONGS' && (
-                      <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2.5 space-y-2">
-                        <div className="flex items-center justify-between text-[9px] font-black tracking-[0.16em] uppercase">
-                          <label htmlFor="lyric-size-slider" className="text-slate-400">Lyrics size</label>
-                          <span className="text-indigo-300">{lyricScale}%</span>
+                      <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2.5 space-y-3">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-[9px] font-black tracking-[0.16em] uppercase">
+                            <label htmlFor="lyric-size-slider" className="text-slate-400">Lyrics size</label>
+                            <span className="text-indigo-300">{lyricScale}%</span>
+                          </div>
+                          <input
+                            id="lyric-size-slider"
+                            type="range"
+                            min="60"
+                            max="160"
+                            step="5"
+                            value={lyricScale}
+                            onChange={e => setLyricScale(Number(e.target.value))}
+                            aria-label="Lyrics size from 60 to 160 percent"
+                            className="w-full accent-indigo-500 cursor-pointer"
+                          />
+                          <div className="flex justify-between text-[8px] font-bold text-slate-600"><span>MIN 60%</span><span>MAX 160%</span></div>
                         </div>
-                        <input
-                          id="lyric-size-slider"
-                          type="range"
-                          min="60"
-                          max="160"
-                          step="5"
-                          value={lyricScale}
-                          onChange={e => setLyricScale(Number(e.target.value))}
-                          aria-label="Lyrics size from 60 to 160 percent"
-                          className="w-full accent-indigo-500 cursor-pointer"
-                        />
-                        <div className="flex justify-between text-[8px] font-bold text-slate-600"><span>MIN 60%</span><span>MAX 160%</span></div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[8px] font-black tracking-[0.12em] text-slate-500 uppercase">Text case</span>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {[
+                              { id: 'upper', label: 'AA', title: 'Full caps' },
+                              { id: 'title', label: 'Aa', title: 'First letter caps' },
+                              { id: 'lower', label: 'aa', title: 'All lowercase' },
+                              { id: 'auto', label: 'Auto', title: 'Original capitalization' }
+                            ].map(option => (
+                              <button
+                                key={option.id}
+                                type="button"
+                                title={option.title}
+                                aria-label={option.title}
+                                aria-pressed={lyricCaseMode === option.id}
+                                onClick={() => setLyricCaseMode(option.id)}
+                                className={`w-8 h-8 rounded-md border text-[9px] font-black transition ${lyricCaseMode === option.id ? 'bg-indigo-600 border-indigo-400 text-white' : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white hover:border-slate-500'}`}
+                              >{option.label}</button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     )}
                     <div className="text-[9px] text-slate-500 text-center leading-relaxed">
