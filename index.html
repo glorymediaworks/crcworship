@@ -606,7 +606,7 @@
     // overflow the projector screen.
     const getSlideFontSize = (content, isTamil = false, scale = 1) => {
       const text = content ? String(content) : '';
-      const safeScale = Math.max(0.6, Math.min(1, Number(scale) || 1));
+      const safeScale = Math.max(0.6, Math.min(1.6, Number(scale) || 1));
       if (!text.trim()) return isTamil
         ? `clamp(${(0.75 * safeScale).toFixed(2)}rem, ${(2.6 * safeScale).toFixed(2)}vw, ${(3.65 * safeScale).toFixed(2)}rem)`
         : `clamp(${(1.25 * safeScale).toFixed(2)}rem, ${(5 * safeScale).toFixed(2)}vw, ${(7 * safeScale).toFixed(2)}rem)`;
@@ -824,7 +824,8 @@
       const [liveDisplay, setLiveDisplay] = useState(null);
       const [lyricScale, setLyricScale] = useState(() => {
         const saved = Number(localStorage.getItem('worship_console_lyric_scale'));
-        return Number.isFinite(saved) && saved >= 60 && saved <= 100 ? saved : 100;
+        if (!Number.isFinite(saved) || saved < 60 || saved > 160) return 125;
+        return saved === 100 ? 125 : saved;
       });
       const [liveSlideId, setLiveSlideId] = useState('');
       const [cloudStatus, setCloudStatus] = useState('loading');
@@ -2170,14 +2171,14 @@
                           id="lyric-size-slider"
                           type="range"
                           min="60"
-                          max="100"
+                          max="160"
                           step="5"
                           value={lyricScale}
                           onChange={e => setLyricScale(Number(e.target.value))}
-                          aria-label="Lyrics size from 60 to 100 percent"
+                          aria-label="Lyrics size from 60 to 160 percent"
                           className="w-full accent-indigo-500 cursor-pointer"
                         />
-                        <div className="flex justify-between text-[8px] font-bold text-slate-600"><span>MIN 60%</span><span>MAX 100%</span></div>
+                        <div className="flex justify-between text-[8px] font-bold text-slate-600"><span>MIN 60%</span><span>MAX 160%</span></div>
                       </div>
                     )}
                     <div className="text-[9px] text-slate-500 text-center leading-relaxed">
