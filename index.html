@@ -588,15 +588,28 @@
       return pages;
     }
 
+    async function renderPptxToSlides(file) {
+      // PowerPoint rendering stays in the browser; the selected deck is never uploaded.
+      const pptxjs = await import('https://esm.sh/@meshesha/pptxjs@2.0.0-alpha.0');
+      const result = await pptxjs.renderToHtml(file, { externalMedia: false });
+      return result.slides.map((slide, index) => {
+        const documentHtml = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${pptxjs.BASE_CSS || ''}${result.css || ''}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}.pptxjs{width:100%;height:100%;display:flex;align-items:center;justify-content:center}.pptx-slide{max-width:100vw;max-height:100vh}</style></head><body><div class="pptxjs">${slide.html}</div></body></html>`;
+        return { slideNumber: index + 1, documentHtml };
+      });
+    }
+
     // ============================================================
     //  PROJECTOR SCREEN (dual-screen output) — WHITE HUD
     // ============================================================
     // Responsive slide font size — scales down as the line count and
     // longest line grow so multi-line slides stay readable and never
     // overflow the projector screen.
-    const getSlideFontSize = (content, isTamil = false) => {
+    const getSlideFontSize = (content, isTamil = false, scale = 1) => {
       const text = content ? String(content) : '';
-      if (!text.trim()) return isTamil ? 'clamp(0.75rem, 2.6vw, 3.65rem)' : 'clamp(1.25rem, 5vw, 7rem)';
+      const safeScale = Math.max(0.6, Math.min(1, Number(scale) || 1));
+      if (!text.trim()) return isTamil
+        ? `clamp(${(0.75 * safeScale).toFixed(2)}rem, ${(2.6 * safeScale).toFixed(2)}vw, ${(3.65 * safeScale).toFixed(2)}rem)`
+        : `clamp(${(1.25 * safeScale).toFixed(2)}rem, ${(5 * safeScale).toFixed(2)}vw, ${(7 * safeScale).toFixed(2)}rem)`;
       const lines = text.split('\n').map(l => l.trim());
       const lineCount = Math.max(lines.length, 1);
       const maxLineLen = Math.max(...lines.map(l => l.length), 1);
@@ -606,8 +619,8 @@
       const byWidthVw = 86 / (maxLineLen * glyphWidth);
       const byHeightVw = (72 / (lineCount * 1.3)) * 0.5625;
 
-      const targetVw = Math.min(byWidthVw, byHeightVw, 5.5) * (isTamil ? 0.52 : 1);
-      return `clamp(${isTamil ? '0.75rem' : '1.25rem'}, ${Math.max(targetVw, 0.45).toFixed(2)}vw, ${isTamil ? '3.65rem' : '7rem'})`;
+      const targetVw = Math.min(byWidthVw, byHeightVw, 5.5) * (isTamil ? 0.52 : 1) * safeScale;
+      return `clamp(${(isTamil ? 0.75 : 1.25) * safeScale}rem, ${Math.max(targetVw, 0.45 * safeScale).toFixed(2)}vw, ${(isTamil ? 3.65 : 7) * safeScale}rem)`;
     };
     const getBibleFontSizes = (english, tamil) => {
       const width = window.innerWidth || 1920;
@@ -720,6 +733,8 @@
                 className={`absolute inset-0 w-full h-full object-contain ${transitionClass}`}
               />
             </div>
+          ) : display.type === 'PPTX_SLIDE' ? (
+            <iframe key={animationKey} title={display.title || 'PowerPoint slide'} srcDoc={display.documentHtml} sandbox="" className="absolute inset-0 w-full h-full border-0 bg-black" />
           ) : display.type === 'VIDEO' ? (
             <video key={`${animationKey}-${display.fileId || display.src}`} src={display.src} autoPlay muted playsInline loop={!!display.loop} controls={false} className={`absolute inset-0 w-full h-full object-contain bg-black ${transitionClass}`} />
           ) : display.type === 'AUDIO' ? (
@@ -738,12 +753,12 @@
             </div>
           ) : (
             <div className="flex-1 flex flex-col justify-center items-center px-12 text-center overflow-hidden">
-              <p key={animationKey} className={`font-black tracking-wide leading-[1.25] whitespace-pre-wrap break-words text-black normal-case w-full max-h-[78vh] overflow-hidden ${transitionClass}`}>
+              <p key={animationKey} className={`font-black tracking-wide leading-[1.25] whitespace-pre-wrap break-words text-black normal-case w-full max-w-[86vw] mx-auto max-h-[78vh] overflow-hidden ${transitionClass}`}>
                 {String(display?.content || '').split('\n').map((line, lineIndex) => (
                   <span key={lineIndex} className="block">
                     {line.split(/([\u0B80-\u0BFF]+)/g).filter(Boolean).map((part, partIndex) => {
                       const isTamil = /[\u0B80-\u0BFF]/.test(part);
-                      return <span key={partIndex} lang={isTamil ? 'ta' : undefined} className={isTamil ? 'font-medium' : 'font-black'} style={{ fontSize: getSlideFontSize(display?.content, isTamil) }}>{part}</span>;
+                      return <span key={partIndex} lang={isTamil ? 'ta' : undefined} className={isTamil ? 'font-medium' : 'font-black'} style={{ fontSize: getSlideFontSize(display?.content, isTamil, Number(display?.lyricScale || 100) / 100) }}>{part}</span>;
                     })}
                   </span>
                 ))}
@@ -775,10 +790,16 @@
       const [serviceQueue, setServiceQueue] = useState([]);
       const [cloudLibrary, setCloudLibrary] = useState([]);
       const [cloudVideos, setCloudVideos] = useState([]);
+      const [localPdfs, setLocalPdfs] = useState([]);
+      const [localPptxs, setLocalPptxs] = useState([]);
       const [videoFolderName, setVideoFolderName] = useState('');
+      const [pdfFolderName, setPdfFolderName] = useState('');
+      const [pptxFolderName, setPptxFolderName] = useState('');
+      const [pdfLoadingId, setPdfLoadingId] = useState('');
+      const [pptxLoadingId, setPptxLoadingId] = useState('');
       const [libraryWidth, setLibraryWidth] = useState(() => Number(localStorage.getItem('worship_console_library_width')) || 384);
       const [queueWidth, setQueueWidth] = useState(() => Number(localStorage.getItem('worship_console_queue_width')) || 288);
-      const [librarySections, setLibrarySections] = useState({ songs: false, videos: false, images: false });
+      const [librarySections, setLibrarySections] = useState({ songs: false, videos: false, images: false, pdfs: false, pptxs: false });
       const resizeDragRef = useRef(null);
       const [searchQuery, setSearchQuery] = useState('');
       const [activeItemId, setActiveItemId] = useState('');
@@ -789,7 +810,11 @@
       const [activeSlideIdx, setActiveSlideIdx] = useState(0);
       const [pasteOpen, setPasteOpen] = useState(false);
       const [videoLibraryOpen, setVideoLibraryOpen] = useState(false);
+      const [pdfLibraryOpen, setPdfLibraryOpen] = useState(false);
+      const [pptxLibraryOpen, setPptxLibraryOpen] = useState(false);
       const videoFolderInputRef = useRef(null);
+      const pdfFolderInputRef = useRef(null);
+      const pptxFolderInputRef = useRef(null);
       const localVideoUrlsRef = useRef(new Set());
       const [bibleOpen, setBibleOpen] = useState(false);
       const [bibleData, setBibleData] = useState({ english: null, tamil: null });
@@ -797,6 +822,10 @@
       const [proWindowOpen, setProWindowOpen] = useState(false);
       const proWindowRef = useRef(null);
       const [liveDisplay, setLiveDisplay] = useState(null);
+      const [lyricScale, setLyricScale] = useState(() => {
+        const saved = Number(localStorage.getItem('worship_console_lyric_scale'));
+        return Number.isFinite(saved) && saved >= 60 && saved <= 100 ? saved : 100;
+      });
       const [liveSlideId, setLiveSlideId] = useState('');
       const [cloudStatus, setCloudStatus] = useState('loading');
       const [saveStatus, setSaveStatus] = useState('');
@@ -822,6 +851,22 @@
       useEffect(() => {
         localStorage.setItem('worship_console_queue_width', String(queueWidth));
       }, [queueWidth]);
+
+      useEffect(() => {
+        localStorage.setItem('worship_console_lyric_scale', String(lyricScale));
+      }, [lyricScale]);
+
+      useEffect(() => {
+        if (liveDisplay?.type !== 'SLIDE' || liveDisplay.lyricScale === lyricScale) return;
+        const payload = { ...liveDisplay, lyricScale };
+        const channel = new BroadcastChannel('worship-console-sync');
+        channel.postMessage({ type: 'DISPLAY_CHANGE', payload });
+        channel.close();
+        if (proWindowRef.current && !proWindowRef.current.closed) {
+          proWindowRef.current.postMessage({ type: 'DISPLAY_CHANGE', payload }, '*');
+        }
+        setLiveDisplay(payload);
+      }, [lyricScale, liveDisplay]);
 
       // GitHub Pages can load the bundled JSON directly. Local file:// mode
       // uses the folder picker below because browsers block local fetches.
@@ -902,6 +947,7 @@
           };
         }));
         setVideoLibraryOpen(false);
+        setLibrarySections(prev => ({ ...prev, videos: true }));
       };
 
       const addLocalVideoToQueue = (video) => {
@@ -915,6 +961,110 @@
         setActiveItemId(id);
         setActiveSectionIdx(0);
         setActiveSlideIdx(0);
+      };
+
+      const handlePdfFolder = (e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        const pdfFiles = files.filter(file => file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
+        if (!pdfFiles.length) {
+          setLocalPdfs([]);
+          setPdfFolderName('');
+          alert('No PDF files were found in that folder. Choose a folder containing PDF files.');
+          return;
+        }
+        const folderName = (pdfFiles[0].webkitRelativePath || pdfFiles[0].name).split('/')[0];
+        setPdfFolderName(folderName);
+        setLocalPdfs(pdfFiles.map((file, index) => ({
+          id: `local-pdf-${Date.now()}-${index}`,
+          title: file.name,
+          size: file.size,
+          file
+        })));
+        setPdfLibraryOpen(false);
+        setLibrarySections(prev => ({ ...prev, pdfs: true }));
+      };
+
+      const addLocalPdfToQueue = async (pdfEntry) => {
+        setPdfLoadingId(pdfEntry.id);
+        try {
+          const renderedPages = await renderPdfToSlides(pdfEntry.file);
+          const id = `pdf-deck-${Date.now()}`;
+          const title = cleanFileTitle(pdfEntry.title).toUpperCase();
+          const slides = renderedPages.map(page => ({
+            id: `${id}-page-${page.pageNumber}`,
+            itemId: id,
+            tag: `PAGE ${page.pageNumber}`,
+            content: '',
+            imageData: page.imageData,
+            pageNumber: page.pageNumber,
+            wordCount: 0
+          }));
+          const item = {
+            id,
+            type: 'PDF_DECK',
+            title,
+            groupName: '',
+            preview: `${slides.length} pages · ${pdfEntry.title}`,
+            sourceName: pdfEntry.title,
+            slides
+          };
+          setServiceQueue(prev => [...prev, item]);
+          setActiveItemId(id);
+          setActiveSectionIdx(0);
+          setActiveSlideIdx(0);
+        } catch (err) {
+          console.error('PDF could not be loaded:', err);
+          alert(`Could not open ${pdfEntry.title}. Please try a different PDF file.`);
+        } finally {
+          setPdfLoadingId('');
+        }
+      };
+
+      const handlePptxFolder = (e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        const decks = files.filter(file => /\.pptx$/i.test(file.name));
+        if (!decks.length) {
+          setLocalPptxs([]);
+          setPptxFolderName('');
+          alert('No PowerPoint .pptx files were found in that folder.');
+          return;
+        }
+        setPptxFolderName((decks[0].webkitRelativePath || decks[0].name).split('/')[0]);
+        setLocalPptxs(decks.map((file, index) => ({
+          id: `local-pptx-${Date.now()}-${index}`, title: file.name, size: file.size, file
+        })));
+        setPptxLibraryOpen(false);
+        setLibrarySections(prev => ({ ...prev, pptxs: true }));
+      };
+
+      const addLocalPptxToQueue = async (deckEntry) => {
+        setPptxLoadingId(deckEntry.id);
+        try {
+          const renderedSlides = await renderPptxToSlides(deckEntry.file);
+          const id = `pptx-deck-${Date.now()}`;
+          const title = cleanFileTitle(deckEntry.title).toUpperCase();
+          const slides = renderedSlides.map(slide => ({
+            id: `${id}-slide-${slide.slideNumber}`, itemId: id,
+            tag: `SLIDE ${slide.slideNumber}`, content: '',
+            documentHtml: slide.documentHtml, pageNumber: slide.slideNumber, wordCount: 0
+          }));
+          const item = {
+            id, type: 'PPTX_DECK', title, groupName: '',
+            preview: `${slides.length} slides · ${deckEntry.title}`,
+            sourceName: deckEntry.title, slides
+          };
+          setServiceQueue(prev => [...prev, item]);
+          setActiveItemId(id);
+          setActiveSectionIdx(0);
+          setActiveSlideIdx(0);
+        } catch (err) {
+          console.error('PowerPoint could not be loaded:', err);
+          alert(`Could not open ${deckEntry.title}. Please try another .pptx file.`);
+        } finally {
+          setPptxLoadingId('');
+        }
       };
 
       // Fetch cloud images from the Images Apps Script endpoint on mount
@@ -986,13 +1136,27 @@
         }
         setLiveDisplay(payload);
         setLiveSlideId(slideId);
-        if (!String(payload.src || '').startsWith('blob:')) {
+        if (payload.type !== 'PPTX_SLIDE' && !/^(blob:|data:)/i.test(String(payload.src || ''))) {
           try { localStorage.setItem('worship_console_last_slide', JSON.stringify(payload)); } catch (e) {}
         }
       }, []);
 
       const goLive = useCallback((item = activeItem, slide = currentSlide) => {
         if (!item) return;
+        if (item.type === 'PDF_DECK') {
+          if (!slide) return;
+          broadcastDisplay({
+            type: 'PDF',
+            src: slide.imageData,
+            title: `${item.title} · PAGE ${slide.pageNumber}`
+          }, slide.id);
+          return;
+        }
+        if (item.type === 'PPTX_DECK') {
+          if (!slide) return;
+          broadcastDisplay({ type: 'PPTX_SLIDE', documentHtml: slide.documentHtml, title: `${item.title} · SLIDE ${slide.pageNumber}` }, slide.id);
+          return;
+        }
         if (item.type === 'IMAGE' || item.type === 'PDF') {
           broadcastDisplay({ type: item.type, src: item.src || item.imageData, title: item.title || '' });
           return;
@@ -1006,11 +1170,12 @@
           type: 'SLIDE',
           title: `${item.title} (${slide.tag})`.toUpperCase(),
           content: slide.content || '',
+          lyricScale,
           tag: slide.tag || '',
           songTitle: item.title || '',
           groupName: item.groupName || ''
         }, slide.id);
-      }, [activeItem, currentSlide, broadcastDisplay]);
+      }, [activeItem, currentSlide, broadcastDisplay, lyricScale]);
 
       // Broadcast the selected transition to the display window + persist.
       useEffect(() => {
@@ -1102,6 +1267,18 @@
         if (!q) return cloudVideos;
         return cloudVideos.filter(video => (video.title || '').toLowerCase().includes(q));
       }, [cloudVideos, searchQuery]);
+
+      const filteredPdfs = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return localPdfs;
+        return localPdfs.filter(pdf => (pdf.title || '').toLowerCase().includes(q));
+      }, [localPdfs, searchQuery]);
+
+      const filteredPptxs = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return localPptxs;
+        return localPptxs.filter(deck => (deck.title || '').toLowerCase().includes(q));
+      }, [localPptxs, searchQuery]);
 
       // Filtered cloud images (search by title / category)
       const filteredImages = useMemo(() => {
@@ -1489,6 +1666,18 @@
               </button>
 
               <button
+                onClick={() => setPdfLibraryOpen(true)}
+                className="px-4 py-1.5 text-[11px] rounded-md font-black uppercase tracking-wider transition border bg-slate-800 border-slate-700 hover:border-slate-600 text-slate-200 hover:bg-slate-700"
+              >
+                📄 + ADD PDF
+              </button>
+
+              <button
+                onClick={() => setPptxLibraryOpen(true)}
+                className="px-4 py-1.5 text-[11px] rounded-md font-black uppercase tracking-wider transition border bg-slate-800 border-slate-700 hover:border-slate-600 text-slate-200 hover:bg-slate-700"
+              >📊 + ADD PPTX</button>
+
+              <button
                 onClick={openProfessionalWindow}
                 className="px-4 py-1.5 text-[11px] rounded-md font-black uppercase tracking-wider transition text-white flex items-center space-x-2"
                 style={{ background: ACCENT, boxShadow: `0 4px 20px ${ACCENT}40` }}
@@ -1543,7 +1732,7 @@
                 <div className="flex items-center justify-between mt-2 px-1">
                   <span className="text-[9px] font-black tracking-[0.2em] text-slate-500 uppercase">Cloud Library</span>
                   <div className="flex items-center space-x-2">
-                    <span className="text-[9px] text-slate-600 font-mono">{filteredCloud.length} songs · {filteredVideos.length} videos</span>
+                    <span className="text-[9px] text-slate-600 font-mono">{filteredCloud.length} songs · {filteredVideos.length} videos · {filteredPdfs.length} PDFs · {filteredPptxs.length} PPTX</span>
                     <button
                       onClick={refreshCloud}
                       className="text-[10px] text-slate-500 hover:text-indigo-400 font-bold transition"
@@ -1657,6 +1846,54 @@
                   </div>
                   ))}
                 </div>}
+
+                <button
+                  onClick={() => setLibrarySections(prev => ({ ...prev, pdfs: !prev.pdfs }))}
+                  aria-expanded={librarySections.pdfs || !!searchQuery.trim()}
+                  className="w-full flex items-center justify-between px-2.5 py-2 bg-slate-900 border border-slate-800 rounded-lg text-left"
+                ><span className="text-[10px] font-black tracking-wider text-slate-300">{librarySections.pdfs || searchQuery.trim() ? '▾' : '▸'} PDF PRESENTATIONS <span className="text-slate-500">({filteredPdfs.length})</span></span></button>
+                {(librarySections.pdfs || !!searchQuery.trim()) && <div className="space-y-1">
+                  {filteredPdfs.length === 0 ? (
+                    <div className="text-center py-4 text-slate-600 text-[10px] font-bold">{pdfFolderName ? 'No matching PDFs in this folder' : 'Choose a PDF folder with + ADD PDF'}</div>
+                  ) : filteredPdfs.map(pdf => (
+                    <div key={pdf.id} className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition group">
+                      <div className="min-w-0">
+                        <div className="flex items-center space-x-1.5">
+                          <span className="text-[8px] font-black px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 shrink-0">📄 PDF</span>
+                          <span className="text-[10px] font-black text-slate-200 truncate">{pdf.title}</span>
+                        </div>
+                        <div className="text-[9px] text-slate-500 truncate ml-6">{(pdf.size / (1024 * 1024)).toFixed(1)} MB</div>
+                      </div>
+                      <button
+                        onClick={() => addLocalPdfToQueue(pdf)}
+                        disabled={pdfLoadingId === pdf.id}
+                        className="ml-2 px-2 py-1 bg-rose-700 hover:bg-rose-600 disabled:opacity-60 rounded text-[9px] font-black text-white transition shrink-0"
+                      >{pdfLoadingId === pdf.id ? 'LOADING…' : '+ ADD'}</button>
+                    </div>
+                  ))}
+                </div>}
+
+                <button
+                  onClick={() => setLibrarySections(prev => ({ ...prev, pptxs: !prev.pptxs }))}
+                  aria-expanded={librarySections.pptxs || !!searchQuery.trim()}
+                  className="w-full flex items-center justify-between px-2.5 py-2 bg-slate-900 border border-slate-800 rounded-lg text-left"
+                ><span className="text-[10px] font-black tracking-wider text-slate-300">{librarySections.pptxs || searchQuery.trim() ? '▾' : '▸'} POWERPOINT PRESENTATIONS <span className="text-slate-500">({filteredPptxs.length})</span></span></button>
+                {(librarySections.pptxs || !!searchQuery.trim()) && <div className="space-y-1">
+                  {filteredPptxs.length === 0 ? (
+                    <div className="text-center py-4 text-slate-600 text-[10px] font-bold">{pptxFolderName ? 'No matching PowerPoint decks in this folder' : 'Choose a folder with + ADD PPTX'}</div>
+                  ) : filteredPptxs.map(deck => (
+                    <div key={deck.id} className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition group">
+                      <div className="min-w-0">
+                        <div className="flex items-center space-x-1.5">
+                          <span className="text-[8px] font-black px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 shrink-0">📊 PPTX</span>
+                          <span className="text-[10px] font-black text-slate-200 truncate">{deck.title}</span>
+                        </div>
+                        <div className="text-[9px] text-slate-500 truncate ml-6">{(deck.size / (1024 * 1024)).toFixed(1)} MB</div>
+                      </div>
+                      <button onClick={() => addLocalPptxToQueue(deck)} disabled={pptxLoadingId === deck.id} className="ml-2 px-2 py-1 bg-indigo-700 hover:bg-indigo-600 disabled:opacity-60 rounded text-[9px] font-black text-white transition shrink-0">{pptxLoadingId === deck.id ? 'LOADING…' : '+ ADD'}</button>
+                    </div>
+                  ))}
+                </div>}
               </div>
 
               {/* Action Buttons pinned bottom */}
@@ -1704,7 +1941,7 @@
                     >
                       <div className="flex justify-between items-start">
                         <span className={`text-[9px] font-black tracking-widest uppercase ${isActive ? 'text-indigo-400' : 'text-slate-500'}`}>
-                          {item.type}
+                          {item.type === 'PDF_DECK' ? 'PDF' : item.type === 'PPTX_DECK' ? 'PPTX' : item.type}
                         </span>
                         <div className="flex items-center space-x-1.5">
                           <span className={`text-[9px] font-mono ${isActive ? 'text-indigo-300' : 'text-slate-600'}`}>{item.slides?.length ? `${item.slides.length} sl` : item.type}</span>
@@ -1754,15 +1991,15 @@
                         </div>
                         <div className="flex items-center space-x-2">
                           <span className="text-[9px] text-slate-500 font-mono">Section-based view</span>
-                          <button
-                            onClick={saveEditsToCloud}
-                            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition text-white ${
-                              saveStatus === 'saving' ? 'opacity-60' : 'hover:opacity-90'
-                            }`}
-                            style={{ background: ACCENT, boxShadow: `0 4px 20px ${ACCENT}40` }}
-                          >
-                            {saveStatus === 'saving' ? '💾 Saving...' : saveStatus === 'saved' ? '✅ Saved!' : saveStatus === 'error' ? '⚠️ Failed' : '💾 Save Changes to Cloud'}
-                          </button>
+                          {!['PDF_DECK', 'PPTX_DECK'].includes(activeItem.type) && <button
+                              onClick={saveEditsToCloud}
+                              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition text-white ${
+                                saveStatus === 'saving' ? 'opacity-60' : 'hover:opacity-90'
+                              }`}
+                              style={{ background: ACCENT, boxShadow: `0 4px 20px ${ACCENT}40` }}
+                            >
+                              {saveStatus === 'saving' ? '💾 Saving...' : saveStatus === 'saved' ? '✅ Saved!' : saveStatus === 'error' ? '⚠️ Failed' : '💾 Save Changes to Cloud'}
+                            </button>}
                         </div>
                       </div>
 
@@ -1794,13 +2031,13 @@
                               </span>
                               <span className="h-px flex-1 bg-slate-800"></span>
                               <span className="text-[9px] text-slate-600 font-mono">{group.slides.length}</span>
-                              <button
-                                onClick={() => addSlideToSection(group.tag, group.slides[group.slides.length - 1].flatIdx, sectionIdx, group.slides.length)}
-                                className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded text-[9px] font-black text-slate-300 border border-slate-700 transition"
-                                title={`Add slide to ${group.tag}`}
-                              >
-                                + Add Slide
-                              </button>
+                              {!['PDF_DECK', 'PPTX_DECK'].includes(activeItem.type) && <button
+                                  onClick={() => addSlideToSection(group.tag, group.slides[group.slides.length - 1].flatIdx, sectionIdx, group.slides.length)}
+                                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded text-[9px] font-black text-slate-300 border border-slate-700 transition"
+                                  title={`Add slide to ${group.tag}`}
+                                >
+                                  + Add Slide
+                                </button>}
                             </div>
 
                             <div className="grid grid-cols-2 xl:grid-cols-3 gap-2.5">
@@ -1835,16 +2072,21 @@
                                       </div>
                                     </div>
 
-                                    {/* Editable textarea for manual lyric editing */}
-                                    <textarea
-                                      rows="2"
-                                      value={slide.content}
-                                      onClick={(e) => e.stopPropagation()}
-                                      onChange={(e) => updateSlideContent(slide.id, e.target.value)}
-                                      className={`w-full bg-transparent text-[11px] font-black leading-snug uppercase tracking-wide resize-none focus:outline-none focus:ring-1 focus:ring-indigo-400 rounded p-1 ${
-                                        isLive || isSelected ? 'text-white' : 'text-slate-400 group-hover:text-slate-200'
-                                      }`}
-                                    />
+                                    {activeItem.type === 'PDF_DECK' ? (
+                                      <img src={slide.imageData} alt={`${activeItem.title} page ${slide.pageNumber}`} className="w-full aspect-video object-contain rounded bg-black/70" />
+                                    ) : activeItem.type === 'PPTX_DECK' ? (
+                                      <div className="w-full aspect-video rounded bg-black/70 flex items-center justify-center text-indigo-300 text-xs font-black">POWERPOINT · SLIDE {slide.pageNumber}</div>
+                                    ) : (
+                                      <textarea
+                                        rows="2"
+                                        value={slide.content}
+                                        onClick={(e) => e.stopPropagation()}
+                                        onChange={(e) => updateSlideContent(slide.id, e.target.value)}
+                                        className={`w-full bg-transparent text-[11px] font-black leading-snug uppercase tracking-wide resize-none focus:outline-none focus:ring-1 focus:ring-indigo-400 rounded p-1 ${
+                                          isLive || isSelected ? 'text-white' : 'text-slate-400 group-hover:text-slate-200'
+                                        }`}
+                                      />
+                                    )}
 
                                     <span className="text-[8px] font-mono opacity-40 flex items-center space-x-1 self-end mt-1">
                                       <span>{slide.wordCount}w</span>
@@ -1858,7 +2100,7 @@
                       </div>
 
                       {/* Bottom-right SAVE button */}
-                      <div className="flex justify-end pt-4 pb-1">
+                      {!['PDF_DECK', 'PPTX_DECK'].includes(activeItem.type) && <div className="flex justify-end pt-4 pb-1">
                         <button
                           onClick={saveEditsToCloud}
                           className={`px-5 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider transition text-white ${
@@ -1868,7 +2110,7 @@
                         >
                           {saveStatus === 'saving' ? '💾 Saving...' : saveStatus === 'saved' ? '✅ Saved!' : saveStatus === 'error' ? '⚠️ Failed' : '💾 SAVE'}
                         </button>
-                      </div>
+                      </div>}
                     </>
                   )}
                 </div>
@@ -1885,6 +2127,8 @@
                       <div className="absolute inset-0 opacity-[0.05]" style={{backgroundImage:'radial-gradient(circle at 50% 50%, #6366F1 0%, transparent 70%)'}}></div>
                       {liveDisplay?.type === 'IMAGE' || liveDisplay?.type === 'PDF' ? (
                         <img src={liveDisplay.src || liveDisplay.imageData} className="absolute inset-0 w-full h-full object-contain" />
+                      ) : liveDisplay?.type === 'PPTX_SLIDE' ? (
+                        <iframe title="PowerPoint slide preview" srcDoc={liveDisplay.documentHtml} sandbox="" className="absolute inset-0 w-full h-full border-0 bg-black" />
                       ) : liveDisplay?.type === 'VIDEO' ? (
                         <video src={liveDisplay.src} autoPlay muted playsInline loop={!!liveDisplay.loop} controls={false} className="absolute inset-0 w-full h-full object-contain" />
                       ) : liveDisplay?.type === 'AUDIO' ? (
@@ -1916,6 +2160,26 @@
                       disabled={!activeItem || (!currentSlide && !['IMAGE', 'VIDEO', 'AUDIO', 'PDF'].includes(activeItem.type))}
                       className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-30 text-white text-xs font-black tracking-[0.18em]"
                     >● GO LIVE</button>
+                    {activeItem?.type === 'SONGS' && (
+                      <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2.5 space-y-2">
+                        <div className="flex items-center justify-between text-[9px] font-black tracking-[0.16em] uppercase">
+                          <label htmlFor="lyric-size-slider" className="text-slate-400">Lyrics size</label>
+                          <span className="text-indigo-300">{lyricScale}%</span>
+                        </div>
+                        <input
+                          id="lyric-size-slider"
+                          type="range"
+                          min="60"
+                          max="100"
+                          step="5"
+                          value={lyricScale}
+                          onChange={e => setLyricScale(Number(e.target.value))}
+                          aria-label="Lyrics size from 60 to 100 percent"
+                          className="w-full accent-indigo-500 cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[8px] font-bold text-slate-600"><span>MIN 60%</span><span>MAX 100%</span></div>
+                      </div>
+                    )}
                     <div className="text-[9px] text-slate-500 text-center leading-relaxed">
                       Hotkeys: 1–9 Verses · C Chorus · B Bridge · P Pre-Chorus · I Intro · O Outro
                     </div>
@@ -2035,6 +2299,58 @@
             onChange={handleVideoFolder}
             className="hidden"
           />
+          {pdfLibraryOpen && (
+            <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 md:p-6">
+              <div className="w-full max-w-xl flex flex-col bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-800 flex justify-between items-center">
+                  <div>
+                    <h2 className="text-xs font-black tracking-widest text-white uppercase">Choose PDF Folder</h2>
+                    <p className="text-[10px] text-slate-500 mt-0.5">PDFs stay on this device and appear in the library as page-by-page presentations.</p>
+                  </div>
+                  <button onClick={() => setPdfLibraryOpen(false)} className="text-slate-500 hover:text-white text-lg font-bold transition" aria-label="Close PDF folder">✕</button>
+                </div>
+                <div className="flex flex-col items-center justify-center gap-4 p-8 text-center">
+                  <div className="text-5xl">📄</div>
+                  <p className="text-sm text-slate-300">{pdfFolderName ? `Selected folder: ${pdfFolderName}` : 'Choose a folder containing your PDF files.'}</p>
+                  <button
+                    onClick={() => pdfFolderInputRef.current?.click()}
+                    className="px-5 py-3 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-black tracking-widest uppercase"
+                  >{pdfFolderName ? 'Choose Another Folder' : 'Select PDF Folder'}</button>
+                  <p className="max-w-md text-[10px] text-slate-500">Choose a PDF from the library to add its pages to the service deck. Then use Go Live, Next, and Previous just as you do for song slides.</p>
+                </div>
+              </div>
+            </div>
+          )}
+          <input
+            ref={pdfFolderInputRef}
+            type="file"
+            webkitdirectory=""
+            directory=""
+            multiple
+            accept="application/pdf,.pdf"
+            onChange={handlePdfFolder}
+            className="hidden"
+          />
+          {pptxLibraryOpen && (
+            <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 md:p-6">
+              <div className="w-full max-w-xl flex flex-col bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-800 flex justify-between items-center">
+                  <div>
+                    <h2 className="text-xs font-black tracking-widest text-white uppercase">Choose PowerPoint Folder</h2>
+                    <p className="text-[10px] text-slate-500 mt-0.5">.pptx files stay on this device and render locally.</p>
+                  </div>
+                  <button onClick={() => setPptxLibraryOpen(false)} className="text-slate-500 hover:text-white text-lg font-bold transition" aria-label="Close PowerPoint folder">✕</button>
+                </div>
+                <div className="flex flex-col items-center justify-center gap-4 p-8 text-center">
+                  <div className="text-5xl">📊</div>
+                  <p className="text-sm text-slate-300">{pptxFolderName ? `Selected folder: ${pptxFolderName}` : 'Choose a folder containing .pptx files.'}</p>
+                  <button onClick={() => pptxFolderInputRef.current?.click()} className="px-5 py-3 rounded-xl bg-indigo-700 hover:bg-indigo-600 text-white text-xs font-black tracking-widest uppercase">{pptxFolderName ? 'Choose Another Folder' : 'Select PowerPoint Folder'}</button>
+                  <p className="max-w-md text-[10px] text-slate-500">Add a deck to the service, then select each slide and use Go Live, Next, and Previous. Legacy .ppt files are not supported; save them as .pptx first.</p>
+                </div>
+              </div>
+            </div>
+          )}
+          <input ref={pptxFolderInputRef} type="file" webkitdirectory="" directory="" multiple accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" onChange={handlePptxFolder} className="hidden" />
           {bibleOpen && (
             <BibleModal
               bibleData={bibleData}
