@@ -625,17 +625,21 @@
     const getBibleFontSizes = (english, tamil) => {
       const width = window.innerWidth || 1920;
       const height = window.innerHeight || 1080;
-      const contentWidth = width * 0.86;
+      // Bible text stays inside a fixed-width safe area so it cannot reach
+      // the projector edges. Fit each language to at most three lines when possible.
+      const contentWidth = width * 0.74;
       let englishSize = Math.min(width * 0.034, height * 0.061, 68);
       let tamilSize = englishSize * 0.52;
-      const estimateLines = (text, size) => {
-        const charsPerLine = Math.max(12, contentWidth / (size * 0.58));
+      const estimateLines = (text, size, glyphWidth = 0.58) => {
+        const charsPerLine = Math.max(12, contentWidth / (size * glyphWidth));
         return Math.max(1, Math.ceil(String(text || '').length / charsPerLine));
       };
       const availableHeight = height * 0.78;
-      const estimatedHeight = () => estimateLines(english, englishSize) * englishSize * 1.3
-        + estimateLines(tamil, tamilSize) * tamilSize * 1.4 + height * 0.07;
-      while (estimatedHeight() > availableHeight && englishSize > 20) {
+      const englishLines = () => estimateLines(english, englishSize);
+      const tamilLines = () => estimateLines(tamil, tamilSize, 0.9);
+      const estimatedHeight = () => englishLines() * englishSize * 1.3
+        + tamilLines() * tamilSize * 1.4 + height * 0.07;
+      while ((englishLines() > 3 || tamilLines() > 3 || estimatedHeight() > availableHeight) && englishSize > 20) {
         englishSize *= 0.92;
         tamilSize = englishSize * 0.52;
       }
@@ -745,7 +749,7 @@
             </div>
           ) : display.type === 'BIBLE' ? (
             <div className="flex-1 flex flex-col justify-center items-center px-[6vw] py-[4vh] text-center overflow-hidden bg-white">
-              <div key={`${animationKey}-${viewport.width}-${viewport.height}`} className={`w-full max-h-[78vh] overflow-hidden ${transitionClass}`}>
+              <div key={`${animationKey}-${viewport.width}-${viewport.height}`} className={`w-full max-w-[74vw] mx-auto max-h-[78vh] overflow-hidden ${transitionClass}`}>
                 <p className="font-black leading-[1.25] text-slate-900 normal-case [overflow-wrap:anywhere]" style={{fontSize:getBibleFontSizes(display.english, display.tamil).english}}>{display.english}</p>
                 <div className="w-28 h-1 bg-indigo-500 mx-auto my-[2vh] rounded-full"></div>
                 <p lang="ta" className="font-medium leading-[1.35] text-black normal-case [overflow-wrap:anywhere]" style={{fontSize:getBibleFontSizes(display.english, display.tamil).tamil}}>{display.tamil}</p>
