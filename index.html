@@ -70,6 +70,7 @@
 
   <!-- Extensions (kept outside the core console code) -->
   <script src="extensions/songs-backup.js"></script>
+  <script src="extensions/web-panel.js"></script>
 
   <script type="text/babel">
     const { useState, useEffect, useMemo, useCallback, useRef } = React;
@@ -740,7 +741,9 @@
       return (
         <div className="w-screen h-screen bg-white flex flex-col select-none overflow-hidden no-scrollbar relative">
           {/* Main content — large high-contrast black text centered OR full image */}
-          {display.type === 'IMAGE' || display.type === 'PDF' ? (
+          {window.CRCWebPanel && window.CRCWebPanel.isProjectorType(display.type) ? (
+            <window.CRCWebPanel.ProjectorView key={animationKey} display={display} />
+          ) : display.type === 'IMAGE' || display.type === 'PDF' ? (
             <div className="flex-1 relative overflow-hidden">
               <img
                 key={animationKey}
@@ -833,6 +836,7 @@
       const pptxFolderInputRef = useRef(null);
       const localVideoUrlsRef = useRef(new Set());
       const [bibleOpen, setBibleOpen] = useState(false);
+      const [webOpen, setWebOpen] = useState(false);
       const [bibleData, setBibleData] = useState({ english: null, tamil: null });
       const [bibleStatus, setBibleStatus] = useState('not-loaded');
       const [proWindowOpen, setProWindowOpen] = useState(false);
@@ -1231,7 +1235,7 @@
       useEffect(() => {
         const handler = (e) => {
           if (e.ctrlKey || e.altKey || e.metaKey) return;
-          if (pasteOpen) return;
+          if (pasteOpen || webOpen) return;
           const t = e.target;
           if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
           if (!activeItem || activeItem.slides.length === 0) return;
@@ -1270,7 +1274,7 @@
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-      }, [pasteOpen, currentFlatIdx, activeItem, setSelectionFromFlat, goLive]);
+      }, [pasteOpen, webOpen, currentFlatIdx, activeItem, setSelectionFromFlat, goLive]);
 
       // Detect if popout window closes
       useEffect(() => {
@@ -1686,6 +1690,13 @@
                 onClick={() => setBibleOpen(true)}
                 className="px-4 py-1.5 text-[11px] rounded-md font-black uppercase tracking-wider transition border bg-amber-500/10 border-amber-500/40 hover:bg-amber-500/20 text-amber-300"
               >📖 BIBLE {bibleStatus === 'ready' ? '●' : ''}</button>
+
+              {window.CRCWebPanel && (
+                <button
+                  onClick={() => setWebOpen(true)}
+                  className="px-4 py-1.5 text-[11px] rounded-md font-black uppercase tracking-wider transition border bg-sky-500/10 border-sky-500/40 hover:bg-sky-500/20 text-sky-300"
+                >🌐 WEB</button>
+              )}
 
               <button
                 onClick={() => setPasteOpen(true)}
@@ -2463,6 +2474,15 @@
               onConnect={() => bibleFolderInputRef.current && bibleFolderInputRef.current.click()}
               onClose={() => setBibleOpen(false)}
               onGoLive={(payload) => broadcastDisplay(payload, '')}
+            />
+          )}
+          {webOpen && window.CRCWebPanel && (
+            <window.CRCWebPanel.WebPanel
+              proWindowRef={proWindowRef}
+              projectorOpen={proWindowOpen}
+              onClose={() => setWebOpen(false)}
+              onGoLive={(payload) => broadcastDisplay(payload, '')}
+              onAddImage={addImageToQueue}
             />
           )}
           {pasteOpen && (
