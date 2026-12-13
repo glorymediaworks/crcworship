@@ -68,6 +68,9 @@
 <body class="bg-slate-950 text-slate-100 font-sans min-h-screen selection:bg-indigo-500 selection:text-white overflow-hidden">
   <div id="root"></div>
 
+  <!-- Extensions (kept outside the core console code) -->
+  <script src="extensions/songs-backup.js"></script>
+
   <script type="text/babel">
     const { useState, useEffect, useMemo, useCallback, useRef } = React;
 
@@ -812,7 +815,7 @@
       const [pptxLoadingId, setPptxLoadingId] = useState('');
       const [libraryWidth, setLibraryWidth] = useState(() => Number(localStorage.getItem('worship_console_library_width')) || 384);
       const [queueWidth, setQueueWidth] = useState(() => Number(localStorage.getItem('worship_console_queue_width')) || 288);
-      const [librarySections, setLibrarySections] = useState({ songs: false, videos: false, images: false, pdfs: false, pptxs: false });
+      const [librarySections, setLibrarySections] = useState({ songs: false, backup: false, videos: false, images: false, pdfs: false, pptxs: false });
       const resizeDragRef = useRef(null);
       const [searchQuery, setSearchQuery] = useState('');
       const [activeItemId, setActiveItemId] = useState('');
@@ -846,6 +849,9 @@
       });
       const [liveSlideId, setLiveSlideId] = useState('');
       const [cloudStatus, setCloudStatus] = useState('loading');
+      // Songs Backup tab (search-only library, see extensions/songs-backup.js)
+      const [backupLibrary, setBackupLibrary] = useState([]);
+      const [backupStatus, setBackupStatus] = useState('loading');
       const [saveStatus, setSaveStatus] = useState('');
       const [cloudImages, setCloudImages] = useState([]);
       const [imageStatus, setImageStatus] = useState('loading');
@@ -935,6 +941,14 @@
         }).catch(() => {
           setCloudStatus('error');
         });
+        if (window.CRCSongsBackup) {
+          setBackupStatus('loading');
+          window.CRCSongsBackup.fetchSongs()
+            .then(raw => { setBackupLibrary(raw.map(normalizeCloudSong).filter(Boolean)); setBackupStatus('ready'); })
+            .catch(err => { console.error('Songs Backup load failed:', err); setBackupStatus('error'); });
+        } else {
+          setBackupStatus('error');
+        }
       }, []);
 
       useEffect(() => {
@@ -1284,6 +1298,12 @@
         );
       }, [cloudLibrary, searchQuery]);
 
+      // Search the Songs Backup tab by title, singer and lyrics.
+      const filteredBackup = useMemo(() => {
+        if (!window.CRCSongsBackup) return [];
+        return window.CRCSongsBackup.search(backupLibrary, searchQuery);
+      }, [backupLibrary, searchQuery]);
+
       // Filter videos from the selected local folder using the sidebar search.
       const filteredVideos = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
@@ -1308,8 +1328,8 @@
         const q = searchQuery.trim().toLowerCase();
         if (!q) return cloudImages;
         return cloudImages.filter(img =>
-          (img.title || '').toLowerCase().includes(q) ||
-          (img.category || '').toLowerCase().includes(q)
+          String(img.title ?? '').toLowerCase().includes(q) ||
+          String(img.category ?? '').toLowerCase().includes(q)
         );
       }, [cloudImages, searchQuery]);
 
@@ -1808,6 +1828,45 @@
                     </div>
                   </div>
                   ))}
+                </div>}
+
+                <button
+                  onClick={() => setLibrarySections(prev => ({ ...prev, backup: !prev.backup }))}
+                  aria-expanded={librarySections.backup || !!searchQuery.trim()}
+                  className="w-full flex items-center justify-between px-2.5 py-2 bg-slate-900 border border-slate-800 rounded-lg text-left"
+                ><span className="text-[10px] font-black tracking-wider text-slate-300">{librarySections.backup || searchQuery.trim() ? '▾' : '▸'} SONGS BACKUP <span className="text-slate-500">({filteredBackup.length})</span></span></button>
+                {(librarySections.backup || !!searchQuery.trim()) && <div className="space-y-1">
+                  {backupStatus === 'loading' && (
+                    <div className="text-center py-4 text-slate-600 text-[10px] font-bold uppercase tracking-wider">Loading songs backup...</div>
+                  )}
+                  {backupStatus === 'error' && (
+                    <div className="text-center py-4 text-rose-500/70 text-[10px] font-bold uppercase tracking-wider">Songs backup unavailable</div>
+                  )}
+                  {backupStatus === 'ready' && filteredBackup.length === 0 && (
+                    <div className="text-center py-4 text-slate-600 text-[10px] font-bold uppercase tracking-wider">
+                      {searchQuery.trim() ? 'No backup songs found' : 'Songs backup empty'}
+                    </div>
+                  )}
+                  {filteredBackup.slice(0, 100).map(song => (
+                  <div key={song.id} className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-800/40 border border-slate-800 hover:border-slate-700 transition group">
+                    <div className="min-w-0">
+                      <div className="flex items-center space-x-1.5">
+                        <span className="text-[8px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 shrink-0">📚 BACKUP</span>
+                        <span className="text-[11px] font-black text-slate-200 truncate">{song.title}</span>
+                      </div>
+                      <div className="text-[9px] text-slate-500 truncate ml-6">{song.groupName || '—'} · {song.slides?.length || 0} slides</div>
+                    </div>
+                    <button
+                      onClick={() => addToQueue(song)}
+                      className="shrink-0 px-2 py-1 bg-indigo-600 hover:bg-indigo-500 rounded text-[9px] font-black text-white transition"
+                    >
+                      + ADD
+                    </button>
+                  </div>
+                  ))}
+                  {filteredBackup.length > 100 && (
+                    <div className="text-center py-2 text-slate-600 text-[9px] font-bold">Showing 100 of {filteredBackup.length} · type more to narrow</div>
+                  )}
                 </div>}
 
                 <button
