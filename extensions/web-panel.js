@@ -3,9 +3,8 @@
  * ----------------------------------------
  * A large panel in the dashboard to find things on the web and send them to
  * the projector ("professional") window:
- *   1. Image search  - free, no key: Openverse and Wikimedia Commons.
- *   2. Paste a link  - any image address, YouTube link or web page.
- *   3. Share a tab   - stream any Chrome tab/window live to the projector.
+ *   1. Paste a link  - any image address, YouTube link or web page.
+ *   2. Share a tab   - stream any Chrome tab/window live to the projector.
  *
  * Plain JavaScript (no JSX) so it also works when index.html is opened from
  * disk. The core only renders CRCWebPanel.WebPanel and CRCWebPanel.ProjectorView.
@@ -16,50 +15,6 @@
 (function () {
   var h = React.createElement;
   var useState = React.useState, useEffect = React.useEffect, useRef = React.useRef;
-
-  // ------------------------------------------------------------------
-  //  Image search sources (both allow browser requests without a key)
-  // ------------------------------------------------------------------
-  async function searchOpenverse(q) {
-    var url = 'https://api.openverse.org/v1/images/?page_size=40&q=' + encodeURIComponent(q);
-    var res = await fetch(url);
-    if (!res.ok) throw new Error('Openverse returned ' + res.status);
-    var data = await res.json();
-    return (data.results || []).map(function (r) {
-      return {
-        id: 'ov-' + r.id,
-        title: r.title || q,
-        thumb: r.thumbnail || r.url,
-        full: r.url,
-        credit: [r.creator, r.license ? 'CC ' + String(r.license).toUpperCase() : ''].filter(Boolean).join(' · '),
-        page: r.foreign_landing_url || r.url
-      };
-    });
-  }
-
-  async function searchWikimedia(q) {
-    var url = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*' +
-      '&generator=search&gsrnamespace=6&gsrlimit=40&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap') +
-      '&prop=imageinfo&iiprop=url&iiurlwidth=1920';
-    var res = await fetch(url);
-    if (!res.ok) throw new Error('Wikimedia returned ' + res.status);
-    var data = await res.json();
-    var pages = data && data.query && data.query.pages ? Object.values(data.query.pages) : [];
-    pages.sort(function (a, b) { return (a.index || 0) - (b.index || 0); });
-    return pages.filter(function (p) { return p.imageinfo && p.imageinfo[0]; }).map(function (p) {
-      var info = p.imageinfo[0];
-      return {
-        id: 'wm-' + p.pageid,
-        title: String(p.title || '').replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, ''),
-        thumb: info.thumburl || info.url,
-        full: info.thumburl || info.url,
-        credit: 'Wikimedia Commons',
-        page: info.descriptionurl || info.url
-      };
-    });
-  }
-
-  var SOURCES = { openverse: searchOpenverse, wikimedia: searchWikimedia };
 
   // ------------------------------------------------------------------
   //  Link helpers
@@ -267,12 +222,7 @@
 
   function WebPanel(props) {
     share.proWindowRef = props.proWindowRef || share.proWindowRef;
-    var tabS = useState('search'); var tab = tabS[0], setTab = tabS[1];
-    var qS = useState(''); var query = qS[0], setQuery = qS[1];
-    var srcS = useState('openverse'); var source = srcS[0], setSource = srcS[1];
-    var resS = useState([]); var results = resS[0], setResults = resS[1];
-    var stS = useState(''); var status = stS[0], setStatus = stS[1];
-    var selS = useState(null); var selected = selS[0], setSelected = selS[1];
+    var tabS = useState('link'); var tab = tabS[0], setTab = tabS[1];
     var linkS = useState(''); var link = linkS[0], setLink = linkS[1];
     var lpS = useState(null); var linkPreview = lpS[0], setLinkPreview = lpS[1];
     var shS = useState(share.stream); var stream = shS[0], setStream = shS[1];
@@ -294,21 +244,6 @@
       if (previewVideo.current) previewVideo.current.srcObject = stream || null;
     }, [stream, tab]);
 
-    var runSearch = async function (e) {
-      if (e) e.preventDefault();
-      var q = query.trim();
-      if (!q) return;
-      setStatus('loading'); setResults([]); setSelected(null);
-      try {
-        var list = await SOURCES[source](q);
-        setResults(list);
-        setStatus(list.length ? '' : 'No images found. Try other words or the other source.');
-      } catch (err) {
-        console.error(err);
-        setStatus('Search failed: ' + err.message);
-      }
-    };
-
     var checkLink = async function (e) {
       if (e) e.preventDefault();
       var url = normalizeUrl(link);
@@ -323,8 +258,7 @@
       setLinkPreview({ kind: 'WEBPAGE', src: url, title: host || 'Web page', note: 'If the preview stays blank, this site blocks being shown inside other pages. Use Share a tab instead.' });
     };
 
-    var goLiveImage = function (img) { props.onGoLive({ type: 'IMAGE', src: img.full || img.src, title: img.title || '' }); };
-    var addImage = function (img) { props.onAddImage({ title: img.title || 'Web image', imageData: img.full || img.src }); };
+    var addImage = function (img) { props.onAddImage({ title: img.title || 'Web image', imageData: img.src }); };
 
     var tabButton = function (id, label) {
       return h('button', {
@@ -333,43 +267,6 @@
           (tab === id ? 'border-rose-500 text-white bg-slate-800/60' : 'border-transparent text-slate-400 hover:text-white')
       }, label);
     };
-
-    // ---- Search tab
-    var searchTab = h('div', { className: 'flex-1 flex min-h-0' },
-      h('div', { className: 'flex-1 flex flex-col min-h-0 p-4' },
-        h('form', { onSubmit: runSearch, className: 'flex items-center gap-2 mb-3' },
-          h('input', { autoFocus: true, value: query, onChange: function (e) { setQuery(e.target.value); }, placeholder: 'Search images (e.g. cross sunrise, nativity, open bible)…', className: inputCls }),
-          h('select', { value: source, onChange: function (e) { setSource(e.target.value); }, className: 'bg-slate-800 border border-slate-700 rounded-lg px-2 py-2 text-xs font-bold text-slate-200' },
-            h('option', { value: 'openverse' }, 'Openverse'),
-            h('option', { value: 'wikimedia' }, 'Wikimedia Commons')),
-          h('button', { type: 'submit', className: btnPrimary }, 'Search')),
-        status === 'loading'
-          ? h('div', { className: 'text-slate-500 text-xs font-bold py-8 text-center' }, 'Searching…')
-          : status ? h('div', { className: 'text-slate-500 text-xs font-bold py-8 text-center' }, status) : null,
-        h('div', { className: 'flex-1 overflow-y-auto grid grid-cols-3 xl:grid-cols-4 gap-2 content-start pr-1' },
-          results.map(function (img) {
-            var active = selected && selected.id === img.id;
-            return h('button', {
-              key: img.id, onClick: function () { setSelected(img); }, onDoubleClick: function () { goLiveImage(img); },
-              title: img.title,
-              className: 'relative aspect-video bg-slate-900 rounded-lg overflow-hidden border-2 ' + (active ? 'border-rose-500' : 'border-transparent hover:border-slate-600')
-            }, h('img', { src: img.thumb, alt: img.title, loading: 'lazy', className: 'w-full h-full object-cover' }));
-          }))),
-      h('div', { className: 'w-[38%] border-l border-slate-800 p-4 flex flex-col min-h-0' },
-        selected
-          ? [
-            h('div', { key: 'pv', className: 'flex-1 bg-black rounded-lg overflow-hidden flex items-center justify-center min-h-0' },
-              h('img', { src: selected.full, alt: selected.title, className: 'max-w-full max-h-full object-contain' })),
-            h('div', { key: 'tt', className: 'mt-3 text-sm font-black text-slate-100 truncate' }, selected.title),
-            h('div', { key: 'cr', className: 'text-[10px] text-slate-500 truncate' }, selected.credit),
-            h('div', { key: 'ac', className: 'flex gap-2 mt-3' },
-              h('button', { onClick: function () { goLiveImage(selected); }, className: btnPrimary }, '● Go Live'),
-              h('button', { onClick: function () { addImage(selected); }, className: btnGhost }, '+ Add to service'),
-              h('a', { href: selected.page, target: '_blank', rel: 'noopener noreferrer', className: btnGhost }, 'Source ↗'))
-          ]
-          : h('div', { className: 'flex-1 flex items-center justify-center text-center text-slate-600 text-xs font-bold px-6' },
-            'Pick an image to preview it. Double-click an image to send it straight to the projector.'))
-    );
 
     // ---- Link tab
     var lp = linkPreview;
@@ -413,11 +310,11 @@
         h('div', { className: 'flex items-center justify-between px-4 pt-3 border-b border-slate-800' },
           h('div', { className: 'flex items-end gap-1' },
             h('span', { className: 'text-xs font-black tracking-[0.2em] text-slate-400 mr-4 pb-2' }, '🌐 WEB'),
-            tabButton('search', 'Image search'), tabButton('link', 'Paste a link'), tabButton('share', 'Share a tab' + (stream ? ' ●' : ''))),
+            tabButton('link', 'Paste a link'), tabButton('share', 'Share a tab' + (stream ? ' ●' : ''))),
           h('div', { className: 'flex items-center gap-3 pb-2' },
             !props.projectorOpen && h('span', { className: 'text-[10px] text-amber-400 font-bold' }, 'Projector window is not open'),
             h('button', { onClick: props.onClose, className: 'text-slate-400 hover:text-white text-lg font-black px-2', title: 'Close (Esc)' }, '✕'))),
-        tab === 'search' ? searchTab : tab === 'link' ? linkTab : shareTab));
+        tab === 'link' ? linkTab : shareTab));
   }
 
   window.CRCWebPanel = {
