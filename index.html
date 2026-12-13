@@ -71,6 +71,7 @@
   <!-- Extensions (kept outside the core console code) -->
   <script src="extensions/songs-backup.js"></script>
   <script src="extensions/web-panel.js"></script>
+  <script src="extensions/lyrics-helper.js"></script>
 
   <script type="text/babel">
     const { useState, useEffect, useMemo, useCallback, useRef } = React;
@@ -2768,6 +2769,14 @@
                 </div>
               </div>
 
+              {window.CRCLyrics && (
+                <window.CRCLyrics.LyricsTools
+                  title={title} setTitle={setTitle}
+                  groupName={groupName} setGroupName={setGroupName}
+                  rawText={rawText} setRawText={setRawText}
+                  clean={cleanPastedLyrics}
+                />
+              )}
               <div>
                 <div className="flex justify-between items-center mb-1.5">
                   <label className="text-[10px] font-black tracking-widest text-slate-400 uppercase">Raw Lyrics</label>
