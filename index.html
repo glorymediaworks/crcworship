@@ -72,6 +72,7 @@
   <script src="extensions/songs-backup.js"></script>
   <script src="extensions/web-panel.js"></script>
   <script src="extensions/lyrics-helper.js"></script>
+  <script src="extensions/bible-display.js"></script>
 
   <script type="text/babel">
     const { useState, useEffect, useMemo, useCallback, useRef } = React;
@@ -763,6 +764,8 @@
               <div className="text-3xl font-black tracking-wide uppercase">{display.title}</div>
               <audio key={`${animationKey}-${display.src}`} src={display.src} autoPlay loop={!!display.loop} />
             </div>
+          ) : display.type === 'BIBLE' && window.CRCBible ? (
+            <window.CRCBible.BibleView key={`${animationKey}-${viewport.width}-${viewport.height}`} display={display} transitionClass={transitionClass} />
           ) : display.type === 'BIBLE' ? (
             <div className="flex-1 flex flex-col justify-center items-center px-[6vw] py-[4vh] text-center overflow-hidden bg-white">
               <div key={`${animationKey}-${viewport.width}-${viewport.height}`} className={`w-full max-w-[74vw] mx-auto max-h-[78vh] overflow-hidden ${transitionClass}`}>
@@ -789,7 +792,7 @@
           {/* HUD Footer — clean, minimal, small subtle black text */}
           <div className="absolute bottom-0 inset-x-0 px-8 py-4 flex justify-between items-end select-none">
             <span className="text-xs md:text-sm font-medium text-black/60 uppercase tracking-wide">
-              {display?.songTitle || display?.title || ''}
+              {display?.type === 'BIBLE' && window.CRCBible ? '' : (display?.songTitle || display?.title || '')}
             </span>
             <span className="text-xs md:text-sm font-medium text-black/60 uppercase tracking-wide">
               CRC Coimbatore
@@ -2615,7 +2618,23 @@
         if (!englishText && !tamilText) return;
         const verseReference = `${BIBLE_BOOK_NAME[book]} ${chapter}:${verse}`;
         setCurrentVerse(verse);
-        onGoLive({ type:'BIBLE', title:verseReference, songTitle:verseReference, groupName:'WEBU · TAMIL OTCV', english:englishText, tamil:tamilText });
+        onGoLive({ type:'BIBLE', title:verseReference, reference:verseReference, songTitle:verseReference, groupName:'WEBU · TAMIL OTCV', english:englishText, tamil:tamilText, refPosition: window.CRCBible ? window.CRCBible.getRefPosition() : 'top' });
+      };
+      // Show the whole selected passage on one screen (e.g. John 3:7–10).
+      const presentPassage = () => {
+        const parts = passageVerses.map(verse => ({
+          verse,
+          english: lookupVerse(bibleData.english, verse),
+          tamil: lookupVerse(bibleData.tamil, verse)
+        })).filter(part => part.english || part.tamil);
+        if (!parts.length) return;
+        onGoLive({
+          type:'BIBLE', title:passageReference, reference:passageReference, songTitle:passageReference, groupName:'WEBU · TAMIL OTCV',
+          english: parts.map(part => part.english).filter(Boolean).join(' '),
+          tamil: parts.map(part => part.tamil).filter(Boolean).join(' '),
+          parts,
+          refPosition: window.CRCBible ? window.CRCBible.getRefPosition() : 'top'
+        });
       };
       const movePassage = (direction) => {
         const index = passageVerses.indexOf(currentVerse);
@@ -2688,6 +2707,10 @@
             <div className="px-5 py-3 border-t border-slate-800 flex justify-between items-center shrink-0">
               <span className="text-[10px] text-slate-500">{passageMode && passageVerses.length > 1 ? `${passageReference} · slide ${passageVerses.indexOf(currentVerse) + 1} of ${passageVerses.length}` : 'English and Tamil go live together.'}</span>
               <div className="flex items-center gap-2">
+                {window.CRCBible && <window.CRCBible.RefPositionToggle />}
+                {passageMode && passageVerses.length > 1 && window.CRCBible && (
+                  <button onClick={presentPassage} disabled={status !== 'ready' || waitingForEnd} className="px-4 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-30 text-white text-[10px] font-black" title="Show all selected verses on one screen">ALL {passageVerses.length} VERSES LIVE</button>
+                )}
                 {passageMode && passageVerses.length > 1 && <>
                   <button onClick={() => movePassage(-1)} disabled={currentVerse === passageVerses[0]} className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-white text-[10px] font-black">◀ PREVIOUS</button>
                   <button onClick={() => movePassage(1)} disabled={currentVerse === passageVerses[passageVerses.length - 1]} className="px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-30 text-white text-[10px] font-black">NEXT ▶</button>
